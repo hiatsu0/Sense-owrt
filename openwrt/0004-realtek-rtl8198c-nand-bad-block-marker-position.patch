@@ -1,0 +1,286 @@
+diff --git a/target/linux/realtek/files-6.18/drivers/mtd/nand/raw/rtl8198c_nand.c b/target/linux/realtek/files-6.18/drivers/mtd/nand/raw/rtl8198c_nand.c
+index 49f2f2e..e07cf67 100644
+--- a/target/linux/realtek/files-6.18/drivers/mtd/nand/raw/rtl8198c_nand.c
++++ b/target/linux/realtek/files-6.18/drivers/mtd/nand/raw/rtl8198c_nand.c
+@@ -155,9 +155,9 @@ static void nand_dma_read_sector_raw(struct rtl8198c_nand *nand,
+ }
+ 
+ /*
+- * Raw data+tag read with ECC disabled, used for the bad-block marker.
+- * The marker lives in the first byte of the OOB tag and must not be
+- * rejected just because the page data has bad ECC.
++ * Raw data+tag read with ECC disabled, used for the OOB user bytes and the
++ * bad-block marker.  Neither must be rejected just because the page data has
++ * bad ECC.
+  */
+ static void nand_dma_read_sector_raw_oob(struct rtl8198c_nand *nand,
+ 					 unsigned long flash_addr)
+@@ -229,6 +229,22 @@ static int nand_check_sector(struct rtl8198c_nand *nand, int page, int offset,
+ 	return 0;
+ }
+ 
++/*
++ * True if the bootloader keeps payload data out of the bad-block marker
++ * position of this page.  In the other blocks that byte is ordinary data.
++ */
++static bool rtl8198c_nand_bbi_relocated(struct nand_chip *chip, int page)
++{
++#ifdef RTL8198C_SWAP_BBI
++	struct mtd_info *mtd = nand_to_mtd(chip);
++
++	return mtd->writesize >= 2048 &&
++	       page / (mtd->erasesize / mtd->writesize) >= BOOT_BLOCK;
++#else
++	return false;
++#endif
++}
++
+ /* =================================================================
+  *  ECC hooks — DMA-based page read with HW BCH-4 ECC
+  * ================================================================= */
+@@ -241,9 +257,6 @@ static int rtl8198c_nand_read_page(struct nand_chip *chip, uint8_t *buf,
+ 	uint8_t *oob = chip->oob_poi;
+ 	unsigned long flash_addr;
+ 	int ret, sector;
+-	int orig_block;
+-
+-	orig_block = page / (mtd->erasesize / mtd->writesize);
+ 
+ 	/*
+ 	 * Flash address: page << (page_shift + 1) — the RTL8198C
+@@ -273,8 +286,7 @@ static int rtl8198c_nand_read_page(struct nand_chip *chip, uint8_t *buf,
+ 		flash_addr += NAND_SECTOR_TOTAL;
+ 	}
+ 
+-#ifdef RTL8198C_SWAP_BBI
+-	if (mtd->writesize >= 2048 && orig_block >= BOOT_BLOCK) {
++	if (rtl8198c_nand_bbi_relocated(chip, page)) {
+ 		int data_off = DATA_BBI_OFF(nand->sectors_per_page);
+ 		int oob_off = OOB_BBI_OFF(nand->sectors_per_page);
+ 		u8 tmp;
+@@ -283,7 +295,6 @@ static int rtl8198c_nand_read_page(struct nand_chip *chip, uint8_t *buf,
+ 		buf[data_off] = oob[oob_off];
+ 		oob[oob_off] = tmp;
+ 	}
+-#endif
+ 
+ 	ret = 0;
+ out:
+@@ -322,8 +333,14 @@ static int rtl8198c_nand_read_oob(struct nand_chip *chip, int page)
+ 	return 0;
+ }
+ 
+-static int rtl8198c_nand_write_page(struct nand_chip *chip, const uint8_t *buf,
+-				    int oob_required, int page)
++/*
++ * Program one page.  @bbi is the value for the bad-block marker position:
++ * 0xff for normal data, 0x00 to mark the block bad.  It is ignored in blocks
++ * where that position holds ordinary data.
++ */
++static int rtl8198c_nand_program_page(struct nand_chip *chip,
++				      const uint8_t *buf, int oob_required,
++				      int page, u8 bbi)
+ {
+ 	struct rtl8198c_nand *nand = nand_get_controller_data(chip);
+ 	struct mtd_info *mtd = nand_to_mtd(chip);
+@@ -331,35 +348,27 @@ static int rtl8198c_nand_write_page(struct nand_chip *chip, const uint8_t *buf,
+ 	unsigned long flash_addr;
+ 	u32 status;
+ 	int sector;
+-#ifdef RTL8198C_SWAP_BBI
+-	int orig_block;
+-	bool bbi_swap = false;
++	bool bbi_swap = rtl8198c_nand_bbi_relocated(chip, page);
+ 	u8 bbi_val = 0xff;
+ 	int data_off = DATA_BBI_OFF(nand->sectors_per_page);
+ 	int oob_off = OOB_BBI_OFF(nand->sectors_per_page);
+ 	int bbi_sector = oob_off / NAND_TAG_SIZE;
+ 	int bbi_tag = oob_off % NAND_TAG_SIZE;
+ 	int bbi_data = data_off - bbi_sector * NAND_SECTOR_SIZE;
+-#endif
+ 
+ 	if (mtd->writesize >= 2048)
+ 		flash_addr = (unsigned long)page << (chip->page_shift + 1);
+ 	else
+ 		flash_addr = (unsigned long)page << chip->page_shift;
+ 
+-#ifdef RTL8198C_SWAP_BBI
+-	orig_block = page / (mtd->erasesize / mtd->writesize);
+ 	/*
+ 	 * Store the payload byte at data_off in the OOB tag and leave
+ 	 * 0xff in the page data, exactly as the bootloader's
+ 	 * rtk_write_ecc_page_a() does.  The controller's ECC is then
+ 	 * calculated over the same bytes the bootloader will read.
+ 	 */
+-	if (mtd->writesize >= 2048 && orig_block >= BOOT_BLOCK) {
+-		bbi_swap = true;
++	if (bbi_swap)
+ 		bbi_val = buf[data_off];
+-	}
+-#endif
+ 
+ 	nand_writel(nand, NACR_READY | NACR_ECC_EN | 0x000FFFFF, NACR);
+ 	nand_writel(nand, NASR_CLEAR, NASR);
+@@ -368,10 +377,8 @@ static int rtl8198c_nand_write_page(struct nand_chip *chip, const uint8_t *buf,
+ 		memcpy(nand->dma_buf, buf + sector * NAND_SECTOR_SIZE,
+ 		       NAND_SECTOR_SIZE);
+ 
+-#ifdef RTL8198C_SWAP_BBI
+ 		if (bbi_swap && sector == bbi_sector)
+-			nand->dma_buf[bbi_data] = 0xff;
+-#endif
++			nand->dma_buf[bbi_data] = bbi;
+ 
+ 		if (oob_required && oob)
+ 			memcpy(nand->dma_buf + NAND_SECTOR_SIZE,
+@@ -379,10 +386,8 @@ static int rtl8198c_nand_write_page(struct nand_chip *chip, const uint8_t *buf,
+ 		else
+ 			memset(nand->dma_buf + NAND_SECTOR_SIZE, 0xff, 6);
+ 
+-#ifdef RTL8198C_SWAP_BBI
+ 		if (bbi_swap && sector == bbi_sector)
+ 			nand->dma_buf[NAND_SECTOR_SIZE + bbi_tag] = bbi_val;
+-#endif
+ 
+ 		dma_cache_wback_inv((unsigned long)nand->dma_buf,
+ 				    NAND_SECTOR_TOTAL);
+@@ -416,6 +421,12 @@ static int rtl8198c_nand_write_page(struct nand_chip *chip, const uint8_t *buf,
+ 	return 0;
+ }
+ 
++static int rtl8198c_nand_write_page(struct nand_chip *chip, const uint8_t *buf,
++				    int oob_required, int page)
++{
++	return rtl8198c_nand_program_page(chip, buf, oob_required, page, 0xff);
++}
++
+ static int rtl8198c_nand_write_page_raw(struct nand_chip *chip,
+ 					const uint8_t *buf, int oob_required,
+ 					int page)
+@@ -632,38 +643,76 @@ static int rtl8198c_nand_waitfunc(struct nand_chip *chip)
+ 	return NAND_STATUS_FAIL;
+ }
+ 
++/* First page of the block that contains @ofs */
++static int rtl8198c_nand_block_page(struct nand_chip *chip, loff_t ofs)
++{
++	struct mtd_info *mtd = nand_to_mtd(chip);
++	int page = (int)(ofs >> chip->page_shift);
++
++	return page - page % (int)(mtd->erasesize / mtd->writesize);
++}
++
++/*
++ * Same rule as the bootloader's rtk_block_isbad(): any value other than 0xff
++ * means bad, except the tag of its own mapping tables.  Blocks without a
++ * relocated marker byte cannot be judged and count as good.
++ */
+ static int rtl8198c_nand_block_bad(struct nand_chip *chip, loff_t ofs)
+ {
+ 	struct rtl8198c_nand *nand = nand_get_controller_data(chip);
+-	unsigned long page = (unsigned long)ofs >> chip->page_shift;
+-	unsigned long flash_addr = page << (chip->page_shift + 1);
+-	u8 marker;
++	int data_off = DATA_BBI_OFF(nand->sectors_per_page);
++	int sector = data_off / NAND_SECTOR_SIZE;
++	int page = rtl8198c_nand_block_page(chip, ofs);
++	int i;
++
++	if (!rtl8198c_nand_bbi_relocated(chip, page))
++		return 0;
+ 
+-	nand_dma_read_sector_raw_oob(nand, flash_addr);
+-	marker = nand->dma_buf[NAND_SECTOR_SIZE + chip->badblockpos];
++	for (i = 0; i < BBI_PAGES; i++) {
++		unsigned long flash_addr;
++		u8 marker;
+ 
+-	return marker != 0xff;
++		flash_addr = (unsigned long)(page + i) << (chip->page_shift + 1);
++		flash_addr += sector * NAND_SECTOR_TOTAL;
++
++		nand_dma_read_sector_raw_oob(nand, flash_addr);
++		marker = nand->dma_buf[data_off % NAND_SECTOR_SIZE];
++		if (marker != 0xff && marker != BBI_VENDOR_TABLE)
++			return 1;
++	}
++
++	return 0;
+ }
+ 
+ static int rtl8198c_nand_block_markbad(struct nand_chip *chip, loff_t ofs)
+ {
+ 	struct rtl8198c_nand *nand = nand_get_controller_data(chip);
+ 	struct mtd_info *mtd = nand_to_mtd(chip);
+-	unsigned long page = (unsigned long)ofs >> chip->page_shift;
++	int page = rtl8198c_nand_block_page(chip, ofs);
++	int i, res, ret = 0;
+ 
+ 	if (!nand->page_buf)
+ 		return -ENOMEM;
+ 
++	if (!rtl8198c_nand_bbi_relocated(chip, page))
++		return -EPERM;
++
+ 	/*
+ 	 * Write the marker without reading the page first.  A weak page may
+ 	 * have bad data ECC, and read-modify-write would fail before the
+-	 * marker could be programmed.
++	 * marker could be programmed.  Try both pages even if one fails.
+ 	 */
+ 	memset(nand->page_buf, 0xff, mtd->writesize);
+ 	memset(chip->oob_poi, 0xff, mtd->oobsize);
+-	chip->oob_poi[chip->badblockpos] = 0x00;
+ 
+-	return rtl8198c_nand_write_page(chip, nand->page_buf, 1, page);
++	for (i = 0; i < BBI_PAGES; i++) {
++		res = rtl8198c_nand_program_page(chip, nand->page_buf, 1,
++						 page + i, 0x00);
++		if (!ret)
++			ret = res;
++	}
++
++	return ret;
+ }
+ 
+ /* =================================================================
+@@ -692,7 +741,10 @@ static int rtl8198c_ooblayout_free(struct mtd_info *mtd, int section,
+ 		return -ERANGE;
+ 
+ 	if (section == 0) {
+-		/* Leave OOB bytes 0..1 for the bad-block marker */
++		/*
++		 * Bytes 0..1 are not the bad-block marker, but existing
++		 * file systems were written with this layout.
++		 */
+ 		oobregion->offset = 2;
+ 		oobregion->length = 4;
+ 	} else {
+diff --git a/target/linux/realtek/files-6.18/drivers/mtd/nand/raw/rtl8198c_nand.h b/target/linux/realtek/files-6.18/drivers/mtd/nand/raw/rtl8198c_nand.h
+index 68b5daf..57f7fc1 100644
+--- a/target/linux/realtek/files-6.18/drivers/mtd/nand/raw/rtl8198c_nand.h
++++ b/target/linux/realtek/files-6.18/drivers/mtd/nand/raw/rtl8198c_nand.h
+@@ -111,16 +111,21 @@
+  * The bootloader swaps the two on every read and write, so the kernel must
+  * do the same or the bootloader's image checksum fails.
+  *
++ * The data offset is where the controller returns column "writesize" of the
++ * raw page, because it transfers 512 + 16 bytes at a time.  That column is
++ * the first spare byte on the chip and holds the manufacturer's bad-block
++ * marker.  OOB byte 0 as returned by the controller is ordinary user data.
++ *
+  * Define RTL8198C_SWAP_BBI to enable this behaviour.
+  * Comment it out if it causes trouble during bringup.
+  */
+ #define RTL8198C_SWAP_BBI
+ 
+-#ifdef RTL8198C_SWAP_BBI
+ #define BOOT_BLOCK		2
++#define BBI_PAGES		2	/* marker is in the first two pages */
++#define BBI_VENDOR_TABLE	0xbb	/* block holds a bootloader mapping table */
+ #define DATA_BBI_OFF(sectors)	(512 * (sectors) - 16 * ((sectors) - 1))
+ #define OOB_BBI_OFF(sectors)	(16 * (sectors) - 10 - 1)
+-#endif
+ 
+ /* ── Inline helpers for raw register I/O ── */
+ static inline u32 rtk_readl(unsigned long offset)

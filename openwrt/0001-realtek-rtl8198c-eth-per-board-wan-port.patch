@@ -1,0 +1,198 @@
+diff --git a/target/linux/realtek/files-6.18/drivers/net/ethernet/rtl8198c/rtl8198c.h b/target/linux/realtek/files-6.18/drivers/net/ethernet/rtl8198c/rtl8198c.h
+index 934fb3e..c18ba2b 100644
+--- a/target/linux/realtek/files-6.18/drivers/net/ethernet/rtl8198c/rtl8198c.h
++++ b/target/linux/realtek/files-6.18/drivers/net/ethernet/rtl8198c/rtl8198c.h
+@@ -214,6 +214,7 @@ struct rtl8198c_eth {
+ 	int irq;
+ 	struct net_device *netdev[ETH_PORTS];
+ 	u32 port_mask;			/* physical ports that have a netdev */
++	u32 wan_port;			/* port in the WAN VLAN, the rest are LAN */
+ 	struct net_device *napi_dev;	/* first such port; owns the NAPI */
+ 	int open_count;			/* open netdevs; the CPU engine runs while > 0 */
+ 	u8 bridge_ports;		/* member ports; STP runs while > 0 */
+@@ -347,7 +348,7 @@ int rtl8198c_l2_fdb_pin(const u8 *mac, u32 fid);
+ int rtl8198c_l2_fdb_del(const u8 *mac, u32 fid);
+ void rtl8198c_netif_table_write(struct rtl8198c_eth *eth, u32 idx, const u8 *mac, u32 vid, u32 mtu, bool route);
+ void rtl8198c_netif_vlan_init(struct rtl8198c_eth *eth, const u8 macs[][ETH_ALEN]);
+-void rtl8198c_switch_l2_init(const u8 macs[][ETH_ALEN]);
++void rtl8198c_switch_l2_init(const u8 macs[][ETH_ALEN], u32 wan_port);
+ void rtl8198c_taci_write_entry(u32 taa, const u32 e[8], u32 cmd_bits);
+ void rtl8198c_taci_read_entry(u32 taa, u32 e[8]);
+ void rtl8198c_stp_enable(bool on);
+diff --git a/target/linux/realtek/files-6.18/drivers/net/ethernet/rtl8198c/rtl8198c_core.c b/target/linux/realtek/files-6.18/drivers/net/ethernet/rtl8198c/rtl8198c_core.c
+index 76f7d70..fa7f38c 100644
+--- a/target/linux/realtek/files-6.18/drivers/net/ethernet/rtl8198c/rtl8198c_core.c
++++ b/target/linux/realtek/files-6.18/drivers/net/ethernet/rtl8198c/rtl8198c_core.c
+@@ -397,17 +397,23 @@ static int eth_probe(struct platform_device *pdev)
+ 
+ 	/* Only the wired ports get a netdev.  Without an ethernet-ports
+ 	 * node every switch port is exposed, which is what the generic
+-	 * driver did before boards started describing their jacks. */
++	 * driver did before boards started describing their jacks.
++	 * Port 0 is the WAN port unless a port node says otherwise with
++	 * realtek,wan-port. */
+ 	eth->port_mask = (1U << ETH_PORTS) - 1;
++	eth->wan_port = 0;
+ 	ports = of_get_child_by_name(pdev->dev.of_node, "ethernet-ports");
+ 	if (ports) {
+ 		mask = 0;
+ 		for_each_child_of_node(ports, np) {
+ 			u32 reg;
+ 
+-			if (!of_property_read_u32(np, "reg", &reg) &&
+-			    reg < ETH_PORTS)
+-				mask |= BIT(reg);
++			if (of_property_read_u32(np, "reg", &reg) ||
++			    reg >= ETH_PORTS)
++				continue;
++			mask |= BIT(reg);
++			if (of_property_read_bool(np, "realtek,wan-port"))
++				eth->wan_port = reg;
+ 		}
+ 		of_node_put(ports);
+ 		if (!mask) {
+@@ -435,7 +441,7 @@ static int eth_probe(struct platform_device *pdev)
+ 	switch_reset();
+ 	/* Switch core defaults, TRXRDY, PSCR block */
+ 	switch_hard_reset();
+-	rtl8198c_switch_l2_init(macs);
++	rtl8198c_switch_l2_init(macs, eth->wan_port);
+ 	/* BSCR comes out of reset as 0, which would read back as "0%":
+ 	 * seed the 100% default.  Storm control stays off. */
+ 	rtl8198c_storm_set_rate(100);
+@@ -489,8 +495,8 @@ static int eth_probe(struct platform_device *pdev)
+ 		port = netdev_priv(netdev);
+ 		port->sw = eth;
+ 		port->port = i;
+-		port->vid = i ? VLAN_LAN : VLAN_WAN;
+-		port->fid = i ? L2_FID_LAN : L2_FID_WAN;
++		port->vid = i == eth->wan_port ? VLAN_WAN : VLAN_LAN;
++		port->fid = i == eth->wan_port ? L2_FID_WAN : L2_FID_LAN;
+ 		eth->netdev[i] = netdev;
+ 
+ 		/* Keep the hardware port number in the name so eth3 and
+diff --git a/target/linux/realtek/files-6.18/drivers/net/ethernet/rtl8198c/rtl8198c_l2.c b/target/linux/realtek/files-6.18/drivers/net/ethernet/rtl8198c/rtl8198c_l2.c
+index feab27d..9af8d6f 100644
+--- a/target/linux/realtek/files-6.18/drivers/net/ethernet/rtl8198c/rtl8198c_l2.c
++++ b/target/linux/realtek/files-6.18/drivers/net/ethernet/rtl8198c/rtl8198c_l2.c
+@@ -338,7 +338,7 @@ static void l2_aging_set(const char *mode)
+ }
+ 
+ /* L2 FDB static entries via TACI with KSEG1 addresses */
+-static void l2_fdb_init(const u8 macs[][ETH_ALEN], u32 n)
++static void l2_fdb_init(const u8 macs[][ETH_ALEN], u32 n, u32 wan_port)
+ {
+ 	static const u8 bcast[ETH_ALEN] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
+ 	u32 e[8];
+@@ -358,10 +358,11 @@ static void l2_fdb_init(const u8 macs[][ETH_ALEN], u32 n)
+ 	 * rtl8198c_l2_fdb_add() picks a free column in the hash row, so the
+ 	 * addresses can share rows. */
+ 	for (i = 0; i < n; i++)
+-		rtl8198c_l2_fdb_add(macs[i], 0, 1, true, i ? L2_FID_LAN : L2_FID_WAN);
++		rtl8198c_l2_fdb_add(macs[i], 0, 1, true,
++				    i == wan_port ? L2_FID_WAN : L2_FID_LAN);
+ }
+ /* ===== L2 init ===== */
+-void rtl8198c_switch_l2_init(const u8 macs[][ETH_ALEN])
++void rtl8198c_switch_l2_init(const u8 macs[][ETH_ALEN], u32 wan_port)
+ {
+ 	u32 v;
+ 	int i;
+@@ -488,7 +489,7 @@ void rtl8198c_switch_l2_init(const u8 macs[][ETH_ALEN])
+ 	 * are five PVID registers, 0x4A08-0x4A18.  It holds the user
+ 	 * protocol rule's EtherType and stays zero until one is defined. */
+ 
+-	l2_fdb_init(macs, ETH_PORTS);
++	l2_fdb_init(macs, ETH_PORTS, wan_port);
+ 
+ 	/* MAC control state:
+ 	 * infinite pause frames, CGST mask, and normal backoff with the
+@@ -730,8 +731,8 @@ static void vlan_entry_del(struct rtl8198c_eth *eth, u16 vid, u32 port)
+ void rtl8198c_netif_vlan_init(struct rtl8198c_eth *eth,
+ 			    const u8 macs[][ETH_ALEN])
+ {
+-	u32 wan = eth->port_mask & BIT(0);
+-	u32 lan = eth->port_mask & ~BIT(0);
++	u32 wan = eth->port_mask & BIT(eth->wan_port);
++	u32 lan = eth->port_mask & ~BIT(eth->wan_port);
+ 	int i;
+ 
+ 	/* The netif entries themselves are per VLAN, not per port: they are
+@@ -739,7 +740,7 @@ void rtl8198c_netif_vlan_init(struct rtl8198c_eth *eth,
+ 	memcpy(eth->port_mac, macs, sizeof(eth->port_mac));
+ 	for (i = 0; i < ETH_PORTS; i++)
+ 		eth->port_mtu[i] = 1500;
+-	/* Native VLANs: the WAN VLAN holds port 0 when it is wired, the LAN
++	/* Native VLANs: the WAN VLAN holds the WAN port when wired, the LAN
+ 	 * VLAN the remaining wired ports.  The CPU is a member of both and
+ 	 * everything is untagged.  l2_table_clear() clears the table (MEMCR
+ 	 * bit 2), so they have to be re-created here.  A missing entry is
+@@ -758,7 +759,7 @@ void rtl8198c_netif_vlan_init(struct rtl8198c_eth *eth,
+ 	vlan_program(eth, &eth->vlans[0]);
+ 	vlan_program(eth, &eth->vlans[1]);
+ 
+-	/* PVIDs: port 0 is the WAN port when it is wired, the rest are LAN.
++	/* PVIDs: the WAN port goes in the WAN VLAN, the rest are LAN.
+ 	 * The registers are pairwise: port * 2 & ~3 selects PVCR0/1/2 for
+ 	 * ports 0-1, 2-3 and 4-5, with the even port in bits 0-11 and the
+ 	 * odd port in bits 16-27.  Writing PVCR0 + port * 4 (the obvious
+@@ -767,7 +768,7 @@ void rtl8198c_netif_vlan_init(struct rtl8198c_eth *eth,
+ 	 * arithmetic.  Ports without a netdev keep their reset PVID. */
+ 	for (i = 0; i < ETH_PORTS; i++) {
+ 		u32 reg = PVCR0 + ((i * 2) & ~3);
+-		u32 pvid = i ? VLAN_LAN : VLAN_WAN;
++		u32 pvid = i == eth->wan_port ? VLAN_WAN : VLAN_LAN;
+ 		u32 pvc;
+ 
+ 		if (!(eth->port_mask & BIT(i)))
+diff --git a/target/linux/realtek/files-6.18/drivers/net/ethernet/rtl8198c/rtl8198c_l3.c b/target/linux/realtek/files-6.18/drivers/net/ethernet/rtl8198c/rtl8198c_l3.c
+index 7610ff8..34b3eb6 100644
+--- a/target/linux/realtek/files-6.18/drivers/net/ethernet/rtl8198c/rtl8198c_l3.c
++++ b/target/linux/realtek/files-6.18/drivers/net/ethernet/rtl8198c/rtl8198c_l3.c
+@@ -285,7 +285,8 @@ static u16 l3_vid_mtu(struct rtl8198c_eth *eth, struct rtl8198c_l3_vid *v)
+ 	if (v->owner)
+ 		return v->owner->mtu;
+ 	for (i = 0; i < ETH_PORTS; i++)
+-		if ((i ? VLAN_LAN : VLAN_WAN) == v->vid && eth->port_mtu[i] > mtu)
++		if ((i == eth->wan_port ? VLAN_WAN : VLAN_LAN) == v->vid &&
++		    eth->port_mtu[i] > mtu)
+ 			mtu = eth->port_mtu[i];
+ 	return mtu ? mtu : 1500;
+ }
+@@ -628,7 +629,7 @@ static void l3_vid_owner(struct rtl8198c_eth *eth, u16 vid,
+ 		v->owner = NULL;
+ 		/* Back to the lowest port of the vid, L2 only. */
+ 		for (i = 0; i < ETH_PORTS; i++)
+-			if ((i ? VLAN_LAN : VLAN_WAN) == vid) {
++			if ((i == eth->wan_port ? VLAN_WAN : VLAN_LAN) == vid) {
+ 				memcpy(v->mac, eth->port_mac[i], ETH_ALEN);
+ 				break;
+ 			}
+@@ -699,10 +700,10 @@ void rtl8198c_l3_netif_init(struct rtl8198c_eth *eth)
+ 	memset(eth->l3_vid, 0, sizeof(eth->l3_vid));
+ 	v = l3_vid_get(eth, VLAN_WAN);
+ 	if (v)
+-		memcpy(v->mac, eth->port_mac[0], ETH_ALEN);
++		memcpy(v->mac, eth->port_mac[eth->wan_port], ETH_ALEN);
+ 	v = l3_vid_get(eth, VLAN_LAN);
+ 	if (v)
+-		memcpy(v->mac, eth->port_mac[1], ETH_ALEN);
++		memcpy(v->mac, eth->port_mac[eth->wan_port ? 0 : 1], ETH_ALEN);
+ 	rtl8198c_l3_netif_sync(eth);
+ }
+ 
+diff --git a/target/linux/realtek/files-6.18/drivers/net/ethernet/rtl8198c/rtl8198c_regs.h b/target/linux/realtek/files-6.18/drivers/net/ethernet/rtl8198c/rtl8198c_regs.h
+index 0e5b476..40763ec 100644
+--- a/target/linux/realtek/files-6.18/drivers/net/ethernet/rtl8198c/rtl8198c_regs.h
++++ b/target/linux/realtek/files-6.18/drivers/net/ethernet/rtl8198c/rtl8198c_regs.h
+@@ -422,8 +422,8 @@ struct mbuf {
+  * fids give per-VLAN MAC tables.  The salts are fixed by the hardware. */
+ #define L2_FIDS		4
+ /* Member/untag masks cover ports 0-5 plus the CPU extension port (member
+- * bit 6, untag bit 15).  This is the WAN/LAN split: port 0 sits in
+- * its own VLAN 8, the four LAN ports share VLAN 9, and the CPU is a member of
++ * bit 6, untag bit 15).  This is the WAN/LAN split: the WAN port
++ * (port 0 by default) sits in its own VLAN 8, the LAN ports share VLAN 9, and the CPU is a member of
+  * both.  LAN-to-LAN traffic therefore still forwards in hardware. */
+ #define VLAN_WAN	8
+ #define VLAN_LAN	9

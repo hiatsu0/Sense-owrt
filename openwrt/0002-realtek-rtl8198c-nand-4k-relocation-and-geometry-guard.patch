@@ -1,0 +1,118 @@
+diff --git a/target/linux/realtek/files-6.18/drivers/mtd/nand/raw/rtl8198c_nand.c b/target/linux/realtek/files-6.18/drivers/mtd/nand/raw/rtl8198c_nand.c
+index 92ca156..49f2f2e 100644
+--- a/target/linux/realtek/files-6.18/drivers/mtd/nand/raw/rtl8198c_nand.c
++++ b/target/linux/realtek/files-6.18/drivers/mtd/nand/raw/rtl8198c_nand.c
+@@ -274,12 +274,14 @@ static int rtl8198c_nand_read_page(struct nand_chip *chip, uint8_t *buf,
+ 	}
+ 
+ #ifdef RTL8198C_SWAP_BBI
+-	if (orig_block >= BOOT_BLOCK) {
++	if (mtd->writesize >= 2048 && orig_block >= BOOT_BLOCK) {
++		int data_off = DATA_BBI_OFF(nand->sectors_per_page);
++		int oob_off = OOB_BBI_OFF(nand->sectors_per_page);
+ 		u8 tmp;
+ 
+-		tmp = buf[DATA_BBI_OFF];
+-		buf[DATA_BBI_OFF] = oob[OOB_BBI_OFF];
+-		oob[OOB_BBI_OFF] = tmp;
++		tmp = buf[data_off];
++		buf[data_off] = oob[oob_off];
++		oob[oob_off] = tmp;
+ 	}
+ #endif
+ 
+@@ -333,9 +335,11 @@ static int rtl8198c_nand_write_page(struct nand_chip *chip, const uint8_t *buf,
+ 	int orig_block;
+ 	bool bbi_swap = false;
+ 	u8 bbi_val = 0xff;
+-	int bbi_sector = OOB_BBI_OFF / NAND_TAG_SIZE;
+-	int bbi_tag = OOB_BBI_OFF % NAND_TAG_SIZE;
+-	int bbi_data = DATA_BBI_OFF - bbi_sector * NAND_SECTOR_SIZE;
++	int data_off = DATA_BBI_OFF(nand->sectors_per_page);
++	int oob_off = OOB_BBI_OFF(nand->sectors_per_page);
++	int bbi_sector = oob_off / NAND_TAG_SIZE;
++	int bbi_tag = oob_off % NAND_TAG_SIZE;
++	int bbi_data = data_off - bbi_sector * NAND_SECTOR_SIZE;
+ #endif
+ 
+ 	if (mtd->writesize >= 2048)
+@@ -346,14 +350,14 @@ static int rtl8198c_nand_write_page(struct nand_chip *chip, const uint8_t *buf,
+ #ifdef RTL8198C_SWAP_BBI
+ 	orig_block = page / (mtd->erasesize / mtd->writesize);
+ 	/*
+-	 * Store the payload byte at DATA_BBI_OFF in the OOB tag and leave
++	 * Store the payload byte at data_off in the OOB tag and leave
+ 	 * 0xff in the page data, exactly as the bootloader's
+ 	 * rtk_write_ecc_page_a() does.  The controller's ECC is then
+ 	 * calculated over the same bytes the bootloader will read.
+ 	 */
+-	if (mtd->writesize == 2048 && orig_block >= BOOT_BLOCK) {
++	if (mtd->writesize >= 2048 && orig_block >= BOOT_BLOCK) {
+ 		bbi_swap = true;
+-		bbi_val = buf[DATA_BBI_OFF];
++		bbi_val = buf[data_off];
+ 	}
+ #endif
+ 
+@@ -694,6 +698,11 @@ static int rtl8198c_ooblayout_free(struct mtd_info *mtd, int section,
+ 	} else {
+ 		oobregion->offset = section * NAND_TAG_SIZE;
+ 		oobregion->length = 6;
++#ifdef RTL8198C_SWAP_BBI
++		/* The last user byte holds the relocated payload byte */
++		if (section == sectors - 1)
++			oobregion->length = 5;
++#endif
+ 	}
+ 
+ 	return 0;
+@@ -713,6 +722,17 @@ static int rtl8198c_nand_attach_chip(struct nand_chip *chip)
+ 	struct rtl8198c_nand *nand = nand_get_controller_data(chip);
+ 	struct mtd_info *mtd = nand_to_mtd(chip);
+ 
++	/*
++	 * rtl8198c_nand_init_hw() programs 2 KiB pages and four address
++	 * cycles. Other chips would be addressed wrongly, so refuse them
++	 * until their controller setup has been verified on hardware.
++	 */
++	if (mtd->writesize != 2048 || mtd->oobsize != 64) {
++		dev_err(nand->dev, "unsupported geometry %u+%u, refusing to attach\n",
++			mtd->writesize, mtd->oobsize);
++		return -EOPNOTSUPP;
++	}
++
+ 	chip->ecc.engine_type = NAND_ECC_ENGINE_TYPE_ON_HOST;
+ 	chip->ecc.placement   = NAND_ECC_PLACEMENT_OOB;
+ 	chip->ecc.size	       = NAND_SECTOR_SIZE;
+diff --git a/target/linux/realtek/files-6.18/drivers/mtd/nand/raw/rtl8198c_nand.h b/target/linux/realtek/files-6.18/drivers/mtd/nand/raw/rtl8198c_nand.h
+index 558ace0..68b5daf 100644
+--- a/target/linux/realtek/files-6.18/drivers/mtd/nand/raw/rtl8198c_nand.h
++++ b/target/linux/realtek/files-6.18/drivers/mtd/nand/raw/rtl8198c_nand.h
+@@ -102,11 +102,12 @@
+ /*
+  * SWAP_2K_DATA — Bad Block Indicator relocation.
+  *
+- * The bootloader relocates one byte per page for every block after block 0:
+- *   data[DATA_BBI_OFF] <-> oob[OOB_BBI_OFF]
++ * The bootloader relocates one byte per page for every block after block 1:
++ *   data[DATA_BBI_OFF(sectors)] <-> oob[OOB_BBI_OFF(sectors)]
+  *
+- * The image is stored on flash with 0xff at data[2000] and the real payload
+- * byte in the OOB tag at offset 53 (sector 3, byte 5 of the 16-byte tag).
++ * The image is stored on flash with 0xff at the data offset and the real
++ * payload byte in byte 5 of the last sector's 16-byte OOB tag.  This is
++ * 2000 <-> 53 with 2 KiB pages and 3984 <-> 117 with 4 KiB pages.
+  * The bootloader swaps the two on every read and write, so the kernel must
+  * do the same or the bootloader's image checksum fails.
+  *
+@@ -117,8 +118,8 @@
+ 
+ #ifdef RTL8198C_SWAP_BBI
+ #define BOOT_BLOCK		2
+-#define DATA_BBI_OFF		((512 * 4) - 48)	/* = 2000 */
+-#define OOB_BBI_OFF		((16 * 4) - 10 - 1)	/* = 53 */
++#define DATA_BBI_OFF(sectors)	(512 * (sectors) - 16 * ((sectors) - 1))
++#define OOB_BBI_OFF(sectors)	(16 * (sectors) - 10 - 1)
+ #endif
+ 
+ /* ── Inline helpers for raw register I/O ── */

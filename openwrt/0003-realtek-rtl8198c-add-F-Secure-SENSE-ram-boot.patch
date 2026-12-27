@@ -1,0 +1,242 @@
+diff --git a/target/linux/realtek/base-files/etc/board.d/02_network b/target/linux/realtek/base-files/etc/board.d/02_network
+index 35a0038..4b90f51 100644
+--- a/target/linux/realtek/base-files/etc/board.d/02_network
++++ b/target/linux/realtek/base-files/etc/board.d/02_network
+@@ -32,6 +32,9 @@ realtek_setup_interfaces()
+ 	buffalo,wsr-1500ax2s)
+ 		ucidef_set_interfaces_lan_wan "$lan_list" "wan"
+ 		;;
++	fsecure,sense)
++		ucidef_set_interfaces_lan_wan "eth0 eth1 eth2 eth3" "eth4"
++		;;
+ 	*)
+ 		ucidef_set_bridge_device switch
+ 		ucidef_set_interface_lan "$lan_list"
+@@ -243,7 +246,8 @@ realtek_setup_macs()
+ 	zyxel,gs1920-24hp-v2)
+ 		lan_mac="$(get_mac_label)"
+ 		;;
+-	askey,ap5100w)
++	askey,ap5100w|\
++	fsecure,sense)
+ 		lan_mac="$(get_mac_label)"
+ 		lan_mac_start=$lan_mac
+ 		eth0_mac=$lan_mac
+diff --git a/target/linux/realtek/base-files/lib/upgrade/platform.sh b/target/linux/realtek/base-files/lib/upgrade/platform.sh
+index 118a08e..f30019b 100644
+--- a/target/linux/realtek/base-files/lib/upgrade/platform.sh
++++ b/target/linux/realtek/base-files/lib/upgrade/platform.sh
+@@ -133,6 +133,10 @@ platform_check_image() {
+ 	askey,ap5100w)
+ 		askey_ap5100w_check_image "$1" || return
+ 		;;
++	fsecure,sense)
++		echo "fsecure,sense: flash installation is not supported." >&2
++		return 1
++		;;
+ 	draytek,g2282x)
+ 		draytek_g2282x_set_part_name || return 1
+ 		;;
+@@ -227,6 +231,10 @@ platform_do_upgrade() {
+ 	askey,ap5100w)
+ 		askey_ap5100w_do_upgrade "$1"
+ 		;;
++	fsecure,sense)
++		echo "fsecure,sense: refusing to write to flash." >&2
++		return 1
++		;;
+ 	zyxel,gs1920-24hp-v2|\
+ 	zyxel,xgs1930-28|\
+ 	zyxel,xgs1930-28hp|\
+diff --git a/target/linux/realtek/dts/rtl8198c_fsecure_sense.dts b/target/linux/realtek/dts/rtl8198c_fsecure_sense.dts
+new file mode 100644
+index 0000000..deaf7e0
+--- /dev/null
++++ b/target/linux/realtek/dts/rtl8198c_fsecure_sense.dts
+@@ -0,0 +1,163 @@
++// SPDX-License-Identifier: GPL-2.0-or-later OR MIT
++
++#include <dt-bindings/gpio/gpio.h>
++#include <dt-bindings/input/input.h>
++
++#include "rtl8198c.dtsi"
++
++/*
++ * F-Secure SENSE. Board data taken from the vendor kernel (3.10.49, built
++ * 2021-09-27). Not yet booted on hardware.
++ *
++ * Known but not described here:
++ *  - I2C bus 0: mma845x accelerometer at 0x1d
++ *  - I2C bus 1: LED clock display at 0x72
++ *    (both on the SoC I2C controller, which has no driver in this tree)
++ *  - RTL8761A Bluetooth
++ */
++/ {
++	compatible = "fsecure,sense", "realtek,rtl8198c-soc";
++	model = "F-Secure SENSE";
++
++	aliases {
++		led-boot = &led_status;
++		led-failsafe = &led_status;
++		led-running = &led_status;
++	};
++
++	/*
++	 * The board has 512 MiB of DDR3. The vendor kernel maps the second
++	 * 256 MiB at 0x30000000, which needs HIGHMEM. Not enabled here: it is
++	 * untested with this kernel, and rtl8198c_get_system_memory() reads a
++	 * 16-byte reg as one 64-bit entry, not as two ranges.
++	 */
++	memory@0 {
++		device_type = "memory";
++		reg = <0x0 0x10000000>;
++	};
++
++	keys {
++		compatible = "gpio-keys-polled";
++		poll-interval = <20>;
++
++		wps {
++			label = "wps";
++			gpios = <&gpio1 29 GPIO_ACTIVE_LOW>;	/* GPIO 61 */
++			linux,code = <KEY_WPS_BUTTON>;
++			debounce-interval = <40>;
++		};
++
++		reset {
++			label = "reset";
++			gpios = <&gpio1 30 GPIO_ACTIVE_LOW>;	/* GPIO 62 */
++			linux,code = <KEY_RESTART>;
++			debounce-interval = <40>;
++		};
++	};
++
++	leds {
++		compatible = "gpio-leds";
++
++		led_status: status {
++			label = "green:wps";
++			gpios = <&gpio1 31 GPIO_ACTIVE_LOW>;	/* GPIO 63 */
++		};
++	};
++};
++
++/*
++ * Micron MT29F8G08AB, 1 GiB, 4096+128 byte pages, 512 KiB blocks.
++ * Keep this disabled: nothing may write to the flash of this board yet.
++ * "setting" holds the only copy of the MAC addresses and the Wi-Fi
++ * calibration. All partitions are read-only as a second safeguard.
++ */
++&nand {
++	status = "disabled";
++
++	nand-chip@0 {
++		reg = <0>;
++
++		partitions {
++			compatible = "fixed-partitions";
++			#address-cells = <1>;
++			#size-cells = <1>;
++
++			partition@0 {
++				label = "boot";
++				reg = <0x00000000 0x00400000>;
++				read-only;
++			};
++
++			partition@400000 {
++				label = "setting";
++				reg = <0x00400000 0x00500000>;
++				read-only;
++			};
++
++			partition@900000 {
++				label = "factory_firmware";
++				reg = <0x00900000 0x04b00000>;
++				read-only;
++			};
++
++			partition@5400000 {
++				label = "firmware";
++				reg = <0x05400000 0x04b00000>;
++				read-only;
++			};
++
++			partition@9f00000 {
++				label = "linux_backup";
++				reg = <0x09f00000 0x04b00000>;
++				read-only;
++			};
++
++			partition@ea00000 {
++				label = "fsecure_data";
++				reg = <0x0ea00000 0x2b600000>;
++				read-only;
++			};
++		};
++	};
++};
++
++/*
++ * Vendor setup: LAN = switch ports 0-3, WAN = port 4. The board has four
++ * jacks, so one of the LAN ports is not wired. Which one is not known yet,
++ * so all are listed.
++ */
++&eth {
++	status = "okay";
++	/* Placeholder. The real addresses are in hw.bin in "setting". */
++	local-mac-address = [02 53 45 4e 53 00];
++
++	ethernet-ports {
++		#address-cells = <1>;
++		#size-cells = <0>;
++
++		port@0 {
++			reg = <0>;
++		};
++
++		port@1 {
++			reg = <1>;
++		};
++
++		port@2 {
++			reg = <2>;
++		};
++
++		port@3 {
++			reg = <3>;
++		};
++
++		port@4 {
++			reg = <4>;
++			realtek,wan-port;
++		};
++	};
++};
++
++&xhci {
++	status = "okay";
++};
+diff --git a/target/linux/realtek/image/rtl8198c.mk b/target/linux/realtek/image/rtl8198c.mk
+index d16fff9..e86d7fc 100644
+--- a/target/linux/realtek/image/rtl8198c.mk
++++ b/target/linux/realtek/image/rtl8198c.mk
+@@ -18,3 +18,18 @@ define Device/askey_ap5100w
+ endef
+ 
+ TARGET_DEVICES += askey_ap5100w
++
++# RAM boot only. There is deliberately no image that can be written to flash.
++define Device/fsecure_sense
++  LOADADDR := 0x80100000
++  SOC := rtl8198c
++  DEVICE_VENDOR := F-Secure
++  DEVICE_MODEL := SENSE
++  DEVICE_PACKAGES := kmod-rtw88-8814ae kmod-usb3 kmod-gpio-button-hotplug \
++	wpad-basic-mbedtls
++  KERNEL := kernel-bin | append-dtb | rt-compress | rt-loader-rtl8198c
++  KERNEL_INITRAMFS := kernel-bin | append-dtb | rt-compress | rt-loader-rtl8198c
++  IMAGES :=
++endef
++
++TARGET_DEVICES += fsecure_sense

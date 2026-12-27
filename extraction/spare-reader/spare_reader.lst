@@ -1,0 +1,251 @@
+
+/tmp/tmp.uoNrAOGAhj/r.elf:     file format elf32-tradbigmips
+
+
+Disassembly of section .text:
+
+a43fc000 <_start>:
+a43fc000:	090ff008 	j	a43fc020 <reader_main>
+a43fc004:	24000a0a 	li	zero,2570
+
+a43fc008 <params>:
+a43fc008:	534f4f42 	beql	k0,t7,a440fd14 <ready+0x13994>
+a43fc00c:	00005400 	sll	t2,zero,0x10
+a43fc010:	00001100 	sll	v0,zero,0x4
+	...
+a43fc01c:	24000a0a 	li	zero,2570
+
+a43fc020 <reader_main>:
+a43fc020:	3c02b801 	lui	v0,0xb801
+a43fc024:	3c03a440 	lui	v1,0xa440
+a43fc028:	3442a004 	ori	v0,v0,0xa004
+a43fc02c:	2469c008 	addiu	t1,v1,-16376
+a43fc030:	27bdffe0 	addiu	sp,sp,-32
+a43fc034:	8c4f0000 	lw	t7,0(v0)
+a43fc038:	3c02a400 	lui	v0,0xa400
+a43fc03c:	8d2d0004 	lw	t5,4(t1)
+a43fc040:	8d2c0008 	lw	t4,8(t1)
+a43fc044:	24440040 	addiu	a0,v0,64
+a43fc048:	afbf001c 	sw	ra,28(sp)
+a43fc04c:	afb10018 	sw	s1,24(sp)
+a43fc050:	afb00014 	sw	s0,20(sp)
+a43fc054:	ac400000 	sw	zero,0(v0)
+a43fc058:	24420004 	addiu	v0,v0,4
+a43fc05c:	1444fffd 	bne	v0,a0,a43fc054 <reader_main+0x34>
+a43fc060:	00000000 	nop
+a43fc064:	24000a0a 	li	zero,2570
+a43fc068:	3c02534f 	lui	v0,0x534f
+a43fc06c:	8c63c008 	lw	v1,-16376(v1)
+a43fc070:	24424f42 	addiu	v0,v0,20290
+a43fc074:	10620006 	beq	v1,v0,a43fc090 <reader_main+0x70>
+a43fc078:	2582ffff 	addiu	v0,t4,-1
+a43fc07c:	24000a0a 	li	zero,2570
+a43fc080:	00005025 	move	t2,zero
+a43fc084:	00003025 	move	a2,zero
+a43fc088:	10000088 	b	a43fc2ac <reader_main+0x28c>
+a43fc08c:	24050001 	li	a1,1
+a43fc090:	2c426000 	sltiu	v0,v0,24576
+a43fc094:	1040fff9 	beqz	v0,a43fc07c <reader_main+0x5c>
+a43fc098:	3c020004 	lui	v0,0x4
+a43fc09c:	01a2182b 	sltu	v1,t5,v0
+a43fc0a0:	1060fff6 	beqz	v1,a43fc07c <reader_main+0x5c>
+a43fc0a4:	004d1023 	subu	v0,v0,t5
+a43fc0a8:	004c102b 	sltu	v0,v0,t4
+a43fc0ac:	1440fff3 	bnez	v0,a43fc07c <reader_main+0x5c>
+a43fc0b0:	3c02b801 	lui	v0,0xb801
+a43fc0b4:	3c034000 	lui	v1,0x4000
+a43fc0b8:	3c05a43f 	lui	a1,0xa43f
+a43fc0bc:	3442a004 	ori	v0,v0,0xa004
+a43fc0c0:	01e31825 	or	v1,t7,v1
+a43fc0c4:	240a000d 	li	t2,13
+a43fc0c8:	ac430000 	sw	v1,0(v0)
+a43fc0cc:	2406000c 	li	a2,12
+a43fc0d0:	10000002 	b	a43fc0dc <reader_main+0xbc>
+a43fc0d4:	34a58004 	ori	a1,a1,0x8004
+a43fc0d8:	240a000c 	li	t2,12
+a43fc0dc:	aca00000 	sw	zero,0(a1)
+a43fc0e0:	0d0ff0e0 	jal	a43fc380 <ready>
+a43fc0e4:	aca0fffc 	sw	zero,-4(a1)
+a43fc0e8:	14400009 	bnez	v0,a43fc110 <reader_main+0xf0>
+a43fc0ec:	3c07b801 	lui	a3,0xb801
+a43fc0f0:	24000a0a 	li	zero,2570
+a43fc0f4:	1546fff8 	bne	t2,a2,a43fc0d8 <reader_main+0xb8>
+a43fc0f8:	00000000 	nop
+a43fc0fc:	24000a0a 	li	zero,2570
+a43fc100:	00005025 	move	t2,zero
+a43fc104:	00003025 	move	a2,zero
+a43fc108:	10000068 	b	a43fc2ac <reader_main+0x28c>
+a43fc10c:	24050002 	li	a1,2
+a43fc110:	2402000f 	li	v0,15
+a43fc114:	34e7a028 	ori	a3,a3,0xa028
+a43fc118:	ace20000 	sw	v0,0(a3)
+a43fc11c:	3c02043f 	lui	v0,0x43f
+a43fc120:	34428000 	ori	v0,v0,0x8000
+a43fc124:	ace2fff8 	sw	v0,-8(a3)
+a43fc128:	24421000 	addiu	v0,v0,4096
+a43fc12c:	ace2fffc 	sw	v0,-4(a3)
+a43fc130:	24025400 	li	v0,21504
+a43fc134:	01421004 	sllv	v0,v0,t2
+a43fc138:	ace2fff0 	sw	v0,-16(a3)
+a43fc13c:	2402001b 	li	v0,27
+a43fc140:	ace2ffe8 	sw	v0,-24(a3)
+a43fc144:	24000a0a 	li	zero,2570
+a43fc148:	0d0ff0e0 	jal	a43fc380 <ready>
+a43fc14c:	00000000 	nop
+a43fc150:	1040ffe7 	beqz	v0,a43fc0f0 <reader_main+0xd0>
+a43fc154:	3c026373 	lui	v0,0x6373
+a43fc158:	8ca3fffc 	lw	v1,-4(a1)
+a43fc15c:	24423663 	addiu	v0,v0,13923
+a43fc160:	1462ffe3 	bne	v1,v0,a43fc0f0 <reader_main+0xd0>
+a43fc164:	00000000 	nop
+a43fc168:	8ca30000 	lw	v1,0(a1)
+a43fc16c:	3c028050 	lui	v0,0x8050
+a43fc170:	1462ffdf 	bne	v1,v0,a43fc0f0 <reader_main+0xd0>
+a43fc174:	00000000 	nop
+a43fc178:	24000a0a 	li	zero,2570
+a43fc17c:	3c05a400 	lui	a1,0xa400
+a43fc180:	3c18a400 	lui	t8,0xa400
+a43fc184:	00003025 	move	a2,zero
+a43fc188:	24a50040 	addiu	a1,a1,64
+a43fc18c:	00004025 	move	t0,zero
+a43fc190:	10000043 	b	a43fc2a0 <reader_main+0x280>
+a43fc194:	27190050 	addiu	t9,t8,80
+a43fc198:	01a67021 	addu	t6,t5,a2
+a43fc19c:	3c10043f 	lui	s0,0x43f
+a43fc1a0:	acae0000 	sw	t6,0(a1)
+a43fc1a4:	01194021 	addu	t0,t0,t9
+a43fc1a8:	014e7004 	sllv	t6,t6,t2
+a43fc1ac:	aca0000c 	sw	zero,12(a1)
+a43fc1b0:	00005825 	move	t3,zero
+a43fc1b4:	aca00008 	sw	zero,8(a1)
+a43fc1b8:	2411000f 	li	s1,15
+a43fc1bc:	36108000 	ori	s0,s0,0x8000
+a43fc1c0:	0d0ff0e0 	jal	a43fc380 <ready>
+a43fc1c4:	00000000 	nop
+a43fc1c8:	1040006b 	beqz	v0,a43fc378 <reader_main+0x358>
+a43fc1cc:	000b1a40 	sll	v1,t3,0x9
+a43fc1d0:	acf10000 	sw	s1,0(a3)
+a43fc1d4:	00701821 	addu	v1,v1,s0
+a43fc1d8:	ace3fff8 	sw	v1,-8(a3)
+a43fc1dc:	7d03e000 	ext	v1,t0,0x0,0x1d
+a43fc1e0:	ace3fffc 	sw	v1,-4(a3)
+a43fc1e4:	24030210 	li	v1,528
+a43fc1e8:	71632002 	mul	a0,t3,v1
+a43fc1ec:	008e1821 	addu	v1,a0,t6
+a43fc1f0:	ace3fff0 	sw	v1,-16(a3)
+a43fc1f4:	2403001b 	li	v1,27
+a43fc1f8:	ace3ffe8 	sw	v1,-24(a3)
+a43fc1fc:	24000a0a 	li	zero,2570
+a43fc200:	0d0ff0e0 	jal	a43fc380 <ready>
+a43fc204:	00000000 	nop
+a43fc208:	1040005b 	beqz	v0,a43fc378 <reader_main+0x358>
+a43fc20c:	000b1082 	srl	v0,t3,0x2
+a43fc210:	8ce30000 	lw	v1,0(a3)
+a43fc214:	000b2027 	nor	a0,zero,t3
+a43fc218:	24420002 	addiu	v0,v0,2
+a43fc21c:	000420c0 	sll	a0,a0,0x3
+a43fc220:	00021080 	sll	v0,v0,0x2
+a43fc224:	306300ff 	andi	v1,v1,0xff
+a43fc228:	00a21021 	addu	v0,a1,v0
+a43fc22c:	00831804 	sllv	v1,v1,a0
+a43fc230:	8c5f0000 	lw	ra,0(v0)
+a43fc234:	007f1825 	or	v1,v1,ra
+a43fc238:	ac430000 	sw	v1,0(v0)
+a43fc23c:	24000a0a 	li	zero,2570
+a43fc240:	24020008 	li	v0,8
+a43fc244:	256b0001 	addiu	t3,t3,1
+a43fc248:	1562ffdd 	bne	t3,v0,a43fc1c0 <reader_main+0x1a0>
+a43fc24c:	25080010 	addiu	t0,t0,16
+a43fc250:	3c03a43f 	lui	v1,0xa43f
+a43fc254:	00001025 	move	v0,zero
+a43fc258:	34648000 	ori	a0,v1,0x8000
+a43fc25c:	34639000 	ori	v1,v1,0x9000
+a43fc260:	8c880000 	lw	t0,0(a0)
+a43fc264:	002217c2 	ror	v0,v0,0x1f
+a43fc268:	24840004 	addiu	a0,a0,4
+a43fc26c:	1483fffc 	bne	a0,v1,a43fc260 <reader_main+0x240>
+a43fc270:	00481021 	addu	v0,v0,t0
+a43fc274:	24000a0a 	li	zero,2570
+a43fc278:	240800a0 	li	t0,160
+a43fc27c:	aca20004 	sw	v0,4(a1)
+a43fc280:	24c60001 	addiu	a2,a2,1
+a43fc284:	aca0009c 	sw	zero,156(a1)
+a43fc288:	aca00098 	sw	zero,152(a1)
+a43fc28c:	70c84002 	mul	t0,a2,t0
+a43fc290:	aca00094 	sw	zero,148(a1)
+a43fc294:	aca00090 	sw	zero,144(a1)
+a43fc298:	27050040 	addiu	a1,t8,64
+a43fc29c:	01052821 	addu	a1,t0,a1
+a43fc2a0:	1586ffbd 	bne	t4,a2,a43fc198 <reader_main+0x178>
+a43fc2a4:	00000000 	nop
+a43fc2a8:	00002825 	move	a1,zero
+a43fc2ac:	24000a0a 	li	zero,2570
+a43fc2b0:	0d0ff0e0 	jal	a43fc380 <ready>
+a43fc2b4:	00000000 	nop
+a43fc2b8:	10400005 	beqz	v0,a43fc2d0 <reader_main+0x2b0>
+a43fc2bc:	3c02a400 	lui	v0,0xa400
+a43fc2c0:	3c02b801 	lui	v0,0xb801
+a43fc2c4:	3442a004 	ori	v0,v0,0xa004
+a43fc2c8:	ac4f0000 	sw	t7,0(v0)
+a43fc2cc:	3c02a400 	lui	v0,0xa400
+a43fc2d0:	24030001 	li	v1,1
+a43fc2d4:	ac430004 	sw	v1,4(v0)
+a43fc2d8:	ac4d0008 	sw	t5,8(v0)
+a43fc2dc:	ac46000c 	sw	a2,12(v0)
+a43fc2e0:	ac4a0010 	sw	t2,16(v0)
+a43fc2e4:	ac450014 	sw	a1,20(v0)
+a43fc2e8:	8d230010 	lw	v1,16(t1)
+a43fc2ec:	ac430018 	sw	v1,24(v0)
+a43fc2f0:	ac4f001c 	sw	t7,28(v0)
+a43fc2f4:	24000a0a 	li	zero,2570
+a43fc2f8:	14a00008 	bnez	a1,a43fc31c <reader_main+0x2fc>
+a43fc2fc:	01a63021 	addu	a2,t5,a2
+a43fc300:	3c020004 	lui	v0,0x4
+a43fc304:	ad260004 	sw	a2,4(t1)
+a43fc308:	00463023 	subu	a2,v0,a2
+a43fc30c:	00cc602b 	sltu	t4,a2,t4
+a43fc310:	11800002 	beqz	t4,a43fc31c <reader_main+0x2fc>
+a43fc314:	00000000 	nop
+a43fc318:	ad260008 	sw	a2,8(t1)
+a43fc31c:	8d220010 	lw	v0,16(t1)
+a43fc320:	3c03a400 	lui	v1,0xa400
+a43fc324:	24420001 	addiu	v0,v0,1
+a43fc328:	ad220010 	sw	v0,16(t1)
+a43fc32c:	3c02600d 	lui	v0,0x600d
+a43fc330:	3442f00d 	ori	v0,v0,0xf00d
+a43fc334:	ac620020 	sw	v0,32(v1)
+a43fc338:	3c02534f 	lui	v0,0x534f
+a43fc33c:	24424f42 	addiu	v0,v0,20290
+a43fc340:	ac620000 	sw	v0,0(v1)
+a43fc344:	24000a0a 	li	zero,2570
+a43fc348:	3c02b800 	lui	v0,0xb800
+a43fc34c:	8d23000c 	lw	v1,12(t1)
+a43fc350:	ac433000 	sw	v1,12288(v0)
+a43fc354:	40026000 	mfc0	v0,c0_status
+a43fc358:	34420001 	ori	v0,v0,0x1
+a43fc35c:	40826000 	mtc0	v0,c0_status
+a43fc360:	000000c0 	ehb
+a43fc364:	8fbf001c 	lw	ra,28(sp)
+a43fc368:	8fb10018 	lw	s1,24(sp)
+a43fc36c:	8fb00014 	lw	s0,20(sp)
+a43fc370:	03e00008 	jr	ra
+a43fc374:	27bd0020 	addiu	sp,sp,32
+a43fc378:	1000ffcc 	b	a43fc2ac <reader_main+0x28c>
+a43fc37c:	24050003 	li	a1,3
+
+a43fc380 <ready>:
+a43fc380:	3c02001e 	lui	v0,0x1e
+a43fc384:	3c03b801 	lui	v1,0xb801
+a43fc388:	34428480 	ori	v0,v0,0x8480
+a43fc38c:	3463a004 	ori	v1,v1,0xa004
+a43fc390:	8c640000 	lw	a0,0(v1)
+a43fc394:	04800006 	bltz	a0,a43fc3b0 <ready+0x30>
+a43fc398:	00000000 	nop
+a43fc39c:	2442ffff 	addiu	v0,v0,-1
+a43fc3a0:	1440fffb 	bnez	v0,a43fc390 <ready+0x10>
+a43fc3a4:	00000000 	nop
+a43fc3a8:	03e00008 	jr	ra
+a43fc3ac:	00000000 	nop
+a43fc3b0:	03e00008 	jr	ra
+a43fc3b4:	24020001 	li	v0,1
+	...

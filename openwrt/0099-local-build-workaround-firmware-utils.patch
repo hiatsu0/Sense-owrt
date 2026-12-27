@@ -1,0 +1,17 @@
+diff --git a/tools/firmware-utils/Makefile b/tools/firmware-utils/Makefile
+index 01f658b..cf0312e 100644
+--- a/tools/firmware-utils/Makefile
++++ b/tools/firmware-utils/Makefile
+@@ -10,9 +10,9 @@ PKG_NAME:=firmware-utils
+ PKG_RELEASE:=1
+ 
+ PKG_SOURCE_PROTO:=git
+-PKG_SOURCE_URL=https://github.com/undisputed-seraphim/firmware-utils.git
+-PKG_SOURCE_DATE:=2026-12-13
+-PKG_SOURCE_VERSION:=9ab97bbb7ba45e7288deb9246630a7403432b90b
++PKG_SOURCE_URL=$(PROJECT_GIT)/project/firmware-utils.git
++PKG_SOURCE_DATE:=2026-12-27
++PKG_SOURCE_VERSION:=ee373272424c782fb2526ee94dd97a72b9c3ab38
+ PKG_MIRROR_HASH:=skip
+ 
+ include $(INCLUDE_DIR)/host-build.mk
