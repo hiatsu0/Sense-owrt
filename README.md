@@ -2,7 +2,9 @@
 
 The F-Secure SENSE (FSEC-SE161) is a discontinued router with a Realtek RTL8198C. This repository collects what is needed to give it a second life with OpenWrt.
 
-**Status:** all data on the flash has been dumped, and the layout is documented. An OpenWrt RAM image builds, but **has never been booted**. Nothing here can install OpenWrt yet.
+The flash layout is documented. **OpenWrt 0.1-alpha.1 is an unofficial RAM-only developer preview, untested on hardware.** There is no flash installation method.
+
+For the I²C build, see the [Windows RAM boot guide](docs/ram-boot.md) and the `RAM-TESTING.md` asset in the `sense-ram-v0.1-alpha.1` prerelease. Read both before connecting a test unit. An ordinary TFTP upload can corrupt the boot monitor's memory.
 
 | Folder | Contents |
 |---|---|

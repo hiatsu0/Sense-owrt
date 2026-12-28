@@ -1,6 +1,12 @@
 # OpenWrt for the SENSE: work in progress
 
-**Never booted on hardware.** RAM boot only. There is deliberately no image for flash.
+**0.1-alpha.1: RAM only, untested on hardware.** Never flash the initramfs image or use `sysupgrade`.
+
+Read the [Windows RAM boot guide](../docs/ram-boot.md) and the prerelease's `RAM-TESTING.md` before connecting a test unit. Use the binary and `SHA256SUMS` from `sense-ram-v0.1-alpha.1`. Earlier builds used the same filename.
+
+For the matching patched source, cached downloads and rebuild instructions, use `SENSE-OpenWrt-0.1-alpha.1-source.tar.gz` from the prerelease. GitHub's automatic source archives contain only this repository snapshot. The exact patches, configuration and build metadata are in `SENSE-OpenWrt-0.1-alpha.1-build-inputs.zip`.
+
+## Build from the fork
 
 Base: [`undisputed-seraphim/openwrt`](https://github.com/undisputed-seraphim/openwrt/tree/rtl8198c_master), branch `rtl8198c_master`, commit `113142c7693567de0f3a3113f4a2a89f3bd841c9`.
 
@@ -26,7 +32,7 @@ cp /path/to/openwrt/sense-ram.config .config && make defconfig && make -j"$(npro
 bash tests/run_nand_test.sh /path/to/openwrt/target/linux/realtek/files-6.18/drivers/mtd/nand/raw [chip-with-spare.bin]
 ```
 
-**The I2C driver** uses the clock and pin settings of the stock firmware. Do not copy the pin setup from Realtek's SDK driver: it uses pins that appear to belong to the NAND on this board, and it clears unrelated bits in the shared pin register. The display is on `/dev/i2c-0` (stock firmware: `/dev/i2c-1`). Tested only against a simulated controller:
+**The I2C driver** uses the clock and pin settings of the stock firmware. Do not copy the pin setup from Realtek's SDK driver: it uses pins that appear to belong to the NAND on this board, and it clears unrelated bits in the shared pin register. OpenWrt should expose `/dev/i2c-0` (stock firmware uses `/dev/i2c-1`). This build includes `i2c-dev` and no SENSE display application. See the [read-only I²C checks in step 6](../docs/ram-boot.md#6-check-the-ram-boot-and-finish). The driver has only been tested against a simulated controller.
 
 ```bash
 bash tests/run_i2c_test.sh /path/to/openwrt/target/linux/realtek/files-6.18/drivers/i2c/busses/i2c-rtl8198c.c
@@ -34,4 +40,4 @@ bash tests/run_i2c_test.sh /path/to/openwrt/target/linux/realtek/files-6.18/driv
 
 **If you already use the NAND driver on another board:** blocks that the old code marked bad have the mark in spare byte 0 only. With `0004` they count as good again. Blocks with a factory mark, which the old code missed, now count as bad.
 
-Before connecting an internet cable, test between two PCs that LAN and WAN are really separate.
+Keep the preview isolated from the Internet and production networks. Physical jack mapping and LAN/WAN separation still need testing on an isolated bench.

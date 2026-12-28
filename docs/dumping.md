@@ -62,7 +62,8 @@ The dump holds your Wi-Fi password, serial number and device list. Never share a
 
 - `MISSED Esc`: do not cut power. Wait for the login prompt, then power-cycle and run again.
 - `STOPPED after 3 recoveries`, or any other red message: switch the router off and read `serial.log`.
-- Never type `NANDW`, `NANDPIOW`, `NANDBE` or `NWB` at the monitor: they write or erase flash. Never upload a file with `nfjrom` in its name: the monitor runs it.
+- Never type `NANDW`, `NANDPIOW`, `NANDBE` or `NWB` at the monitor. They write or erase flash.
+- **During extraction, never use a remote filename containing `nfjrom`.** The monitor can execute the upload immediately. The separate [OpenWrt RAM boot procedure](ram-boot.md) deliberately uses that name for a verified test image. Keep the two procedures in separate sessions.
 
 ## Tests
 
