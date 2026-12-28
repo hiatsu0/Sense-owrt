@@ -13,7 +13,7 @@ From one unit, December 2026. Sources: stock boot log, stock 2021-09 firmware, a
 | Ethernet | LAN = switch ports 0-3, WAN = port 4. The board has four jacks, so one LAN port is probably unwired. Which one is unknown |
 | GPIO, all active-low | WPS button 61, reset button 62, status LED 63 |
 | I2C bus 0 | `mma845x` accelerometer at `0x1d` |
-| I2C bus 1 | `fli2cled` clock display at `0x72` |
+| I2C bus 1 | `fli2cled` clock display at `0x72` ([protocol](display.md)). Both buses are the same SoC controller at `0x18000600` |
 
 **Where the stock firmware keeps device data**
 

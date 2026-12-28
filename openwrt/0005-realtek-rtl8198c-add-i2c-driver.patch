@@ -1,0 +1,412 @@
+Subject: realtek: rtl8198c: add I2C controller driver, enable it on F-Secure SENSE
+
+The SENSE has an LED clock display at I2C address 0x72. Add a small polled
+driver for the SoC controller and i2c-dev for user space.
+
+Setup values and pins are those of the vendor kernel. The driver in Realtek's
+SDK uses other pins, which belong to the NAND flash on this board, and clears
+unrelated bits in the shared pin registers.
+
+Tested against a simulated controller and against register writes recorded
+from the vendor kernel's own code in an emulator. Not tested on hardware.
+
+diff --git a/target/linux/realtek/dts/rtl8198c.dtsi b/target/linux/realtek/dts/rtl8198c.dtsi
+index 70494c7..d98d6c8 100644
+--- a/target/linux/realtek/dts/rtl8198c.dtsi
++++ b/target/linux/realtek/dts/rtl8198c.dtsi
+@@ -107,6 +107,18 @@
+ 			};
+ 		};
+ 
++		i2c: i2c@600 {
++			compatible = "realtek,rtl8198c-i2c";
++			reg = <0x600 0x100>;
++			#address-cells = <1>;
++			#size-cells = <0>;
++			/* The driver polls and does not claim this. */
++			interrupt-parent = <&gic>;
++			interrupts = <GIC_SHARED 22 IRQ_TYPE_LEVEL_HIGH>;
++			realtek,sys = <&sysctrl>;
++			status = "disabled";
++		};
++
+ 		uart0: serial@2000 {
+ 			compatible = "realtek,rtl819x-uart", "ns16550a";
+ 			reg = <0x2000 0x100>;
+diff --git a/target/linux/realtek/dts/rtl8198c_fsecure_sense.dts b/target/linux/realtek/dts/rtl8198c_fsecure_sense.dts
+index deaf7e0..594cbb3 100644
+--- a/target/linux/realtek/dts/rtl8198c_fsecure_sense.dts
++++ b/target/linux/realtek/dts/rtl8198c_fsecure_sense.dts
+@@ -10,9 +10,8 @@
+  * 2021-09-27). Not yet booted on hardware.
+  *
+  * Known but not described here:
+- *  - I2C bus 0: mma845x accelerometer at 0x1d
+- *  - I2C bus 1: LED clock display at 0x72
+- *    (both on the SoC I2C controller, which has no driver in this tree)
++ *  - mma845x accelerometer at 0x1d on an I2C bus. The vendor kernel lists it,
++ *    but it is not known to be fitted.
+  *  - RTL8761A Bluetooth
+  */
+ / {
+@@ -20,6 +19,7 @@
+ 	model = "F-Secure SENSE";
+ 
+ 	aliases {
++		i2c0 = &i2c;
+ 		led-boot = &led_status;
+ 		led-failsafe = &led_status;
+ 		led-running = &led_status;
+@@ -158,6 +158,17 @@
+ 	};
+ };
+ 
++/*
++ * LED clock display at 0x72, driven from user space through i2c-dev. Pins as
++ * set by the vendor kernel. Realtek's SDK uses other pins, which belong to
++ * the NAND flash on this board.
++ */
++&i2c {
++	status = "okay";
++	realtek,pinmux = <0x108 0x1c0 0x180>,
++			 <0x10c 0x078 0x030>;
++};
++
+ &xhci {
+ 	status = "okay";
+ };
+diff --git a/target/linux/realtek/files-6.18/drivers/i2c/busses/i2c-rtl8198c.c b/target/linux/realtek/files-6.18/drivers/i2c/busses/i2c-rtl8198c.c
+new file mode 100644
+index 0000000..51e96f2
+--- /dev/null
++++ b/target/linux/realtek/files-6.18/drivers/i2c/busses/i2c-rtl8198c.c
+@@ -0,0 +1,271 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * RTL8198C I2C controller driver
++ *
++ * The controller sends or receives one complete message on its own: load up
++ * to 32 bytes, write the command register and wait for the done flag.
++ *
++ * Register layout from Realtek's SDK. Setup values and pin selection follow
++ * the vendor kernel of the F-Secure SENSE, because the SDK routes the bus to
++ * other pins and clears unrelated bits in the pin registers while doing so.
++ *
++ * The done flag is polled. The interrupt is left unclaimed on purpose, so a
++ * missing or silent device can only cost the caller a bounded delay.
++ */
++
++#include <linux/array_size.h>
++#include <linux/bits.h>
++#include <linux/delay.h>
++#include <linux/err.h>
++#include <linux/i2c.h>
++#include <linux/io.h>
++#include <linux/iopoll.h>
++#include <linux/mfd/syscon.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/regmap.h>
++
++#define I2C_CMD			0x00
++#define  CMD_READ_LEN_SHIFT	16
++#define  CMD_WRITE_LEN_SHIFT	23
++#define I2C_STATUS		0x04
++#define  STATUS_DONE		BIT(0)
++#define  STATUS_IRQ_MASK	BIT(1)
++#define  STATUS_POLL_FAIL	BIT(2)
++#define  STATUS_DATA_FAIL	BIT(3)
++#define  STATUS_REG_FAIL	BIT(4)
++#define  STATUS_ADDR_FAIL	BIT(5)
++#define  STATUS_FAIL		(STATUS_POLL_FAIL | STATUS_DATA_FAIL | \
++				 STATUS_REG_FAIL | STATUS_ADDR_FAIL)
++#define  STATUS_READY		BIT(6)
++#define I2C_CONFIG		0x0c
++/* Clock divider 0x1c0 in bits 8:0, polling timer 0x1ff in bits 17:9 */
++#define  CONFIG_VENDOR		0x3ffc0
++#define I2C_WRITE_DATA		0x10
++#define I2C_READ_DATA		0x30
++
++#define I2C_MAX_WRITE		32
++#define I2C_MAX_READ		64
++
++#define SYS_CLK_ENABLE2		0x18
++#define  SYS_CLK_I2C		BIT(1)
++#define SYS_PINMUX_FIRST	0x100
++#define SYS_PINMUX_LAST		0x110
++#define I2C_MAX_PINMUX		4
++
++#define I2C_POLL_US		100
++#define I2C_TIMEOUT_US		500000
++
++struct rtl8198c_i2c {
++	struct i2c_adapter adap;
++	void __iomem *base;
++};
++
++/* Registers are in CPU byte order */
++static u32 rtl8198c_i2c_read(struct rtl8198c_i2c *i2c, unsigned int reg)
++{
++	return __raw_readl(i2c->base + reg);
++}
++
++static void rtl8198c_i2c_write(struct rtl8198c_i2c *i2c, unsigned int reg,
++			       u32 val)
++{
++	__raw_writel(val, i2c->base + reg);
++}
++
++/* The flags are cleared by writing them back */
++static void rtl8198c_i2c_clear_status(struct rtl8198c_i2c *i2c)
++{
++	rtl8198c_i2c_write(i2c, I2C_STATUS, rtl8198c_i2c_read(i2c, I2C_STATUS));
++}
++
++static int rtl8198c_i2c_xfer_msg(struct rtl8198c_i2c *i2c, struct i2c_msg *msg)
++{
++	bool read = msg->flags & I2C_M_RD;
++	u32 cmd, status, word = 0;
++	int i, ret;
++
++	/* Bit 7 of the address field means something else, see the SDK */
++	if (msg->flags & I2C_M_TEN || msg->addr > 0x7f)
++		return -EOPNOTSUPP;
++
++	ret = read_poll_timeout(rtl8198c_i2c_read, status,
++				status & STATUS_READY, I2C_POLL_US,
++				I2C_TIMEOUT_US, false, i2c, I2C_STATUS);
++	if (ret) {
++		dev_dbg(&i2c->adap.dev, "controller busy, status %#x\n", status);
++		return -EBUSY;
++	}
++
++	/* The first byte goes to the least significant byte of each word */
++	for (i = 0; !read && i < msg->len; i++) {
++		word |= (u32)msg->buf[i] << (i % 4 * 8);
++		if (i % 4 == 3 || i == msg->len - 1) {
++			rtl8198c_i2c_write(i2c, I2C_WRITE_DATA + i / 4 * 4, word);
++			word = 0;
++		}
++	}
++
++	/*
++	 * The vendor driver only ever waited for the done flag with the
++	 * interrupt unmasked, so keep it that way during the transfer. The
++	 * interrupt controller has the line disabled.
++	 */
++	rtl8198c_i2c_clear_status(i2c);
++	rtl8198c_i2c_write(i2c, I2C_STATUS, 0);
++
++	cmd = msg->addr;
++	cmd |= (u32)msg->len << (read ? CMD_READ_LEN_SHIFT : CMD_WRITE_LEN_SHIFT);
++	rtl8198c_i2c_write(i2c, I2C_CMD, cmd);
++
++	ret = read_poll_timeout(rtl8198c_i2c_read, status,
++				status & (STATUS_DONE | STATUS_FAIL),
++				I2C_POLL_US, I2C_TIMEOUT_US, false,
++				i2c, I2C_STATUS);
++
++	/* Mask first: writing the flags back clears them */
++	rtl8198c_i2c_write(i2c, I2C_STATUS, STATUS_IRQ_MASK);
++	rtl8198c_i2c_write(i2c, I2C_STATUS, status | STATUS_IRQ_MASK);
++
++	if (ret) {
++		dev_dbg(&i2c->adap.dev, "timeout, status %#x\n", status);
++		return -ETIMEDOUT;
++	}
++	if (status & STATUS_ADDR_FAIL)
++		return -ENXIO;
++	if (status & STATUS_FAIL)
++		return -EIO;
++
++	for (i = 0; read && i < msg->len; i++) {
++		if (i % 4 == 0)
++			word = rtl8198c_i2c_read(i2c, I2C_READ_DATA + i);
++		msg->buf[i] = word >> (i % 4 * 8);
++	}
++
++	return 0;
++}
++
++/* The core serialises calls and, through the quirks, limits them to one message */
++static int rtl8198c_i2c_xfer(struct i2c_adapter *adap, struct i2c_msg *msgs,
++			     int num)
++{
++	int ret = rtl8198c_i2c_xfer_msg(i2c_get_adapdata(adap), msgs);
++
++	return ret ? ret : num;
++}
++
++static u32 rtl8198c_i2c_func(struct i2c_adapter *adap)
++{
++	return I2C_FUNC_I2C;
++}
++
++static const struct i2c_algorithm rtl8198c_i2c_algo = {
++	.xfer = rtl8198c_i2c_xfer,
++	.functionality = rtl8198c_i2c_func,
++};
++
++/*
++ * Each message ends with a stop condition. Refuse combined messages instead
++ * of silently splitting them.
++ */
++static const struct i2c_adapter_quirks rtl8198c_i2c_quirks = {
++	.flags = I2C_AQ_NO_ZERO_LEN,
++	.max_num_msgs = 1,
++	.max_write_len = I2C_MAX_WRITE,
++	.max_read_len = I2C_MAX_READ,
++};
++
++/*
++ * realtek,pinmux holds <offset mask value> triplets for the system
++ * controller. Other drivers change other bits of the same registers, so go
++ * through the shared regmap.
++ */
++static int rtl8198c_i2c_setup_pins(struct device *dev, struct regmap *sys)
++{
++	u32 v[3 * I2C_MAX_PINMUX];
++	int i, n, ret;
++
++	n = of_property_read_variable_u32_array(dev->of_node, "realtek,pinmux",
++						v, 3, ARRAY_SIZE(v));
++	if (n < 0 || n % 3)
++		return dev_err_probe(dev, -EINVAL, "bad or missing realtek,pinmux\n");
++
++	/* Check everything before touching a register */
++	for (i = 0; i < n; i += 3)
++		if (v[i] < SYS_PINMUX_FIRST || v[i] > SYS_PINMUX_LAST ||
++		    v[i] % 4 || !v[i + 1] || v[i + 2] & ~v[i + 1])
++			return dev_err_probe(dev, -EINVAL,
++					     "bad realtek,pinmux entry %d\n", i / 3);
++
++	for (i = 0; i < n; i += 3) {
++		ret = regmap_update_bits(sys, v[i], v[i + 1], v[i + 2]);
++		if (ret)
++			return ret;
++	}
++
++	return 0;
++}
++
++static int rtl8198c_i2c_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct rtl8198c_i2c *i2c;
++	struct regmap *sys;
++	int ret;
++
++	i2c = devm_kzalloc(dev, sizeof(*i2c), GFP_KERNEL);
++	if (!i2c)
++		return -ENOMEM;
++
++	i2c->base = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(i2c->base))
++		return PTR_ERR(i2c->base);
++
++	sys = syscon_regmap_lookup_by_phandle(dev->of_node, "realtek,sys");
++	if (IS_ERR(sys))
++		return dev_err_probe(dev, PTR_ERR(sys), "no system controller\n");
++
++	/* The controller does not answer without its clock */
++	ret = regmap_update_bits(sys, SYS_CLK_ENABLE2, SYS_CLK_I2C, SYS_CLK_I2C);
++	if (ret)
++		return ret;
++
++	rtl8198c_i2c_write(i2c, I2C_CONFIG, CONFIG_VENDOR);
++	rtl8198c_i2c_clear_status(i2c);
++
++	ret = rtl8198c_i2c_setup_pins(dev, sys);
++	if (ret)
++		return ret;
++
++	rtl8198c_i2c_write(i2c, I2C_STATUS, STATUS_IRQ_MASK);
++	platform_set_drvdata(pdev, i2c);
++
++	i2c->adap.owner = THIS_MODULE;
++	i2c->adap.algo = &rtl8198c_i2c_algo;
++	i2c->adap.quirks = &rtl8198c_i2c_quirks;
++	i2c->adap.dev.parent = dev;
++	i2c->adap.dev.of_node = dev->of_node;
++	strscpy(i2c->adap.name, "RTL8198C I2C", sizeof(i2c->adap.name));
++	i2c_set_adapdata(&i2c->adap, i2c);
++
++	return devm_i2c_add_adapter(dev, &i2c->adap);
++}
++
++static const struct of_device_id rtl8198c_i2c_of_match[] = {
++	{ .compatible = "realtek,rtl8198c-i2c" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, rtl8198c_i2c_of_match);
++
++static struct platform_driver rtl8198c_i2c_driver = {
++	.probe = rtl8198c_i2c_probe,
++	.driver = {
++		.name = "rtl8198c-i2c",
++		.of_match_table = rtl8198c_i2c_of_match,
++	},
++};
++module_platform_driver(rtl8198c_i2c_driver);
++
++MODULE_DESCRIPTION("RTL8198C I2C controller driver");
++MODULE_LICENSE("GPL");
+diff --git a/target/linux/realtek/image/rtl8198c.mk b/target/linux/realtek/image/rtl8198c.mk
+index e86d7fc..563620f 100644
+--- a/target/linux/realtek/image/rtl8198c.mk
++++ b/target/linux/realtek/image/rtl8198c.mk
+@@ -26,7 +26,7 @@ define Device/fsecure_sense
+   DEVICE_VENDOR := F-Secure
+   DEVICE_MODEL := SENSE
+   DEVICE_PACKAGES := kmod-rtw88-8814ae kmod-usb3 kmod-gpio-button-hotplug \
+-	wpad-basic-mbedtls
++	kmod-i2c-core wpad-basic-mbedtls
+   KERNEL := kernel-bin | append-dtb | rt-compress | rt-loader-rtl8198c
+   KERNEL_INITRAMFS := kernel-bin | append-dtb | rt-compress | rt-loader-rtl8198c
+   IMAGES :=
+diff --git a/target/linux/realtek/patches-6.18/031-rtl8198c-i2c-driver.patch b/target/linux/realtek/patches-6.18/031-rtl8198c-i2c-driver.patch
+new file mode 100644
+index 0000000..2a23cc7
+--- /dev/null
++++ b/target/linux/realtek/patches-6.18/031-rtl8198c-i2c-driver.patch
+@@ -0,0 +1,27 @@
++--- a/drivers/i2c/busses/Kconfig
+++++ b/drivers/i2c/busses/Kconfig
++@@ -1093,6 +1093,16 @@ config I2C_RK3X
++ 	  This driver can also be built as a module. If so, the module will
++ 	  be called i2c-rk3x.
++ 
+++config I2C_RTL8198C
+++	tristate "Realtek RTL8198C I2C controller"
+++	depends on MACH_REALTEK_RTL || COMPILE_TEST
+++	depends on OF && HAS_IOMEM
+++	select MFD_SYSCON
+++	select REGMAP_MMIO
+++	help
+++	  Say Y here to include support for the I2C controller in the
+++	  Realtek RTL8198C SoC.
+++
++ config I2C_RTL9300
++ 	tristate "Realtek RTL9300 I2C controller"
++ 	depends on MACH_REALTEK_RTL || COMPILE_TEST
++--- a/drivers/i2c/busses/Makefile
+++++ b/drivers/i2c/busses/Makefile
++@@ -103,5 +103,6 @@ obj-$(CONFIG_I2C_QUP)		+= i2c-qup.o
++ obj-$(CONFIG_I2C_RIIC)		+= i2c-riic.o
++ obj-$(CONFIG_I2C_RK3X)		+= i2c-rk3x.o
+++obj-$(CONFIG_I2C_RTL8198C)	+= i2c-rtl8198c.o
++ obj-$(CONFIG_I2C_RTL9300)	+= i2c-rtl9300.o
++ obj-$(CONFIG_I2C_RZV2M)		+= i2c-rzv2m.o
+diff --git a/target/linux/realtek/rtl8198c/config-6.18 b/target/linux/realtek/rtl8198c/config-6.18
+index 90625c6..e7635c5 100644
+--- a/target/linux/realtek/rtl8198c/config-6.18
++++ b/target/linux/realtek/rtl8198c/config-6.18
+@@ -99,6 +99,7 @@ CONFIG_I2C=y
+ CONFIG_I2C_ALGOBIT=y
+ CONFIG_I2C_BOARDINFO=y
+ CONFIG_I2C_GPIO=y
++CONFIG_I2C_RTL8198C=y
+ # CONFIG_I2C_RTL9300 is not set
+ CONFIG_INITRAMFS_SOURCE=""
+ CONFIG_IRQCHIP=y

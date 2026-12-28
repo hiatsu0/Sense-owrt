@@ -12,9 +12,6 @@ Everything here **only reads** flash. It was used on one unit with bootloader v1
 
 Start every run with the router **off**. Switch it on when the script says `POWER ON THE ROUTER NOW`. Switch it off again as soon as a run ends: if the stock firmware starts, it changes flash and the copy no longer matches.
 
-<img width="1024" height="768" alt="image" src="https://github.com/user-attachments/assets/f4b6427c-63c7-438c-9493-8cc9bf940d18" />
-
-
 ## Steps
 
 Run these from the `extraction` folder. Add `-Port COM3` or similar if your adapter is not COM5.

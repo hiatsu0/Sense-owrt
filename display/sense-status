@@ -1,0 +1,96 @@
+#!/bin/sh
+# Foreground OpenWrt example. Preview by default, optionally supervised by procd.
+set -eu
+usage() {
+    echo 'sense-status [--device /dev/i2c-N] [--interface wan] [--watch] [--clock]' >&2
+    exit 2
+}
+
+dev=
+interface=wan
+watch=0
+clock=0
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --device) [ "$#" -ge 2 ] && [ -n "$2" ] || usage
+                  dev=$2; shift ;;
+        --interface) [ "$#" -ge 2 ] || usage
+                     interface=$2; shift ;;
+        --watch) watch=1 ;;
+        --clock) clock=1 ;;
+        *) usage ;;
+    esac
+    shift
+done
+case "$interface" in ''|*[!A-Za-z0-9_]*) usage ;; esac
+
+case "$0" in
+    */*) display=${0%/*}/sense-display ;;
+    *) display=sense-display ;;
+esac
+draw() {
+    if [ -n "$dev" ]; then
+        "$display" --device "$dev" "$@"
+    else
+        "$display" "$@"
+    fi
+}
+field() {
+    case "$(printf '%s\n' "$status" | jsonfilter -e "@.$1" 2>/dev/null || :)" in
+        true|1) echo true ;;
+        false|0) echo false ;;
+    esac
+}
+sample() {
+    if ! status=$(ubus -t 2 call "network.interface.$interface" status 2>/dev/null); then
+        echo 'text nEt E01'
+        return
+    fi
+    case "$(field up)" in
+        true) ;;
+        false)
+            if [ "$(field available)" = false ]; then
+                echo 'text nEt E02'
+            elif [ "$(field pending)" = true ]; then
+                echo 'text nEt --'
+            else
+                echo 'text nEt E03'
+            fi
+            return ;;
+        *) echo 'text nEt E01'; return ;;
+    esac
+
+    # Load average, fixed point with two fractional digits. Keep 08 and 09 decimal.
+    if ! read -r load rest < /proc/loadavg; then
+        echo 'text UP ----'
+        return
+    fi
+    case "$load" in
+        [0-9].[0-9][0-9]) value=${load%.*}${load#*.} ;;
+        *) echo 'text UP HI'; return ;;
+    esac
+    if [ "$clock" = 1 ]; then
+        printf 'clock %s %s\n' "$(date +%H:%M)" "$value"
+    else
+        printf 'text UP %s\n' "$value"
+    fi
+}
+
+if [ "$watch" = 1 ]; then
+    draw --init --brightness 3 text boot -
+    sleep 1
+fi
+previous=
+while :; do
+    frame=$(sample)
+    if [ "$frame" != "$previous" ]; then
+        # The three fields are generated above. No network strings enter the command.
+        read -r op a b <<EOF
+$frame
+EOF
+        draw "$op" "$a" "$b"
+        previous=$frame
+    fi
+    [ "$watch" = 1 ] || break
+    sleep 5
+done
